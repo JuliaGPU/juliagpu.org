@@ -19,13 +19,13 @@ that Metal.jl 1.12 requires **macOS 15** or later (up from macOS 14), and moves
 to KernelAbstractions 0.10. Unless noted otherwise, timings are from an M1 Mac
 mini running macOS 27 and Julia 1.13.
 
-## Arrays the CPU can read directly
+## Unified memory arrays by default
 
-The CPU and GPU of an Apple silicon Mac share their memory. Metal.jl used to
-allocate arrays in *private* storage anyway, which only the GPU can access, so
-reading an array from the CPU meant copying it. Since Metal.jl 1.12, arrays use
-*shared* storage by default, which the CPU can read and write directly, and
-which is as fast as private storage on the GPU:
+Apple silicon Macs have *unified memory*: the CPU and GPU share the same
+physical memory. Metal.jl used to allocate arrays in *private* storage anyway,
+which only the GPU can access, so reading an array from the CPU meant copying
+it. Since Metal.jl 1.12, arrays use *shared* storage by default, which the CPU
+can read and write directly, and which is as fast as private storage on the GPU:
 
 ```julia-repl
 julia> using Metal, BenchmarkTools
@@ -125,13 +125,15 @@ there), start Julia with `METAL_CAPTURE_ENABLED=1`, include the file, and
 capture a launch with `Metal.@capture`:
 
 ```julia-repl
-julia> Metal.@capture @metal threads=256 groups=cld(N, 256) gather_sin(y, x, UInt32(N))
-[ Info: GPU frame capture saved to /Users/me/project/gather_sin_1.gputrace; open the resulting trace in Xcode
+julia> Metal.@capture @metal threads=256 groups=cld(N, 256)
+                             gather_sin(y, x, UInt32(N))
+┌ Info: GPU frame capture saved to /Users/me/project/gather_sin_1.gputrace;
+└       open the resulting trace in Xcode
 ```
 
 Open the trace in Xcode, check *Profile after replay*, and click *Replay*. Xcode
-then shows each line's share of the kernel's GPU time. Here, the load on line 6
-and the `sin` on line 8 take most of it:
+then shows each line's share of the kernel's GPU time. Here, the load and `sin`
+on lines 6 and 8 take most of it:
 
 ![Xcode showing the source of a Julia kernel with per-line GPU time percentages](xcode-source-profile.png)
 
