@@ -1,0 +1,132 @@
+<!doctype html><html lang=en-US><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>CUDA.jl 6.5 and 6.6: Kernel profiling, fused FFTs, and faster sorting · JuliaGPU</title><meta name=description content="CUDA.jl 6.5 and 6.6 make it much easier to find out why a kernel is slow, with hardware metrics and source-level sampling. cuFFT can now fuse surrounding broadcasts into a transform, and sorting, scans and reductions are rebuilt on AcceleratedKernels.jl, which makes them several times faster."><link rel=canonical href=https://juliagpu.org/pr-preview/pr-76/post/2026-12-05-cuda_6.5_6.6/><meta name=robots content="noindex"><link rel=icon href=/pr-preview/pr-76/favicon.ico sizes=32x32><link rel=icon href=/pr-preview/pr-76/logo.svg type=image/svg+xml><link rel=alternate type=application/rss+xml href=https://juliagpu.org/pr-preview/pr-76/post/index.xml title="JuliaGPU blog"><link rel=stylesheet href=/pr-preview/pr-76/css/site.min.5506bc9311b314e366ee00218cf294fd5fa0c780dfff1f09a2c6ff8e46e88f11.css integrity="sha256-VQa8kxGzFONm7gAhjPKU/V+gx4Df/x8Josb/jkbojxE="><meta property="og:url" content="https://juliagpu.org/pr-preview/pr-76/post/2026-12-05-cuda_6.5_6.6/"><meta property="og:site_name" content="JuliaGPU"><meta property="og:title" content="CUDA.jl 6.5 and 6.6: Kernel profiling, fused FFTs, and faster sorting"><meta property="og:description" content="CUDA.jl 6.5 and 6.6 make it much easier to find out why a kernel is slow, with hardware metrics and source-level sampling. cuFFT can now fuse surrounding broadcasts into a transform, and sorting, scans and reductions are rebuilt on AcceleratedKernels.jl, which makes them several times faster."><meta property="og:locale" content="en_US"><meta property="og:type" content="article"><meta property="article:section" content="post"><meta property="article:published_time" content="2026-12-05T00:00:00+00:00"><meta property="article:modified_time" content="2026-12-05T00:00:00+00:00"><meta property="og:image" content="https://juliagpu.org/pr-preview/pr-76/logo.png"></head><body><a class=skip-link href=#main>Skip to content</a><header class=site-header><div class=container><a class=brand href=/pr-preview/pr-76/><img src=/pr-preview/pr-76/logo.svg alt width=44 height=31>
+<span>JuliaGPU</span></a><nav aria-label=Main><ul><li><a href=/pr-preview/pr-76/backends/>Back-ends</a></li><li><a href=/pr-preview/pr-76/get-started/>Get started</a></li><li><a href=/pr-preview/pr-76/showcases/>Showcases</a></li><li><a href=/pr-preview/pr-76/perf/>Performance</a></li><li><a href=/pr-preview/pr-76/post/ aria-current=page>Blog</a></li><li><a href=https://github.com/JuliaGPU aria-label="JuliaGPU on GitHub"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path fill="currentColor" stroke="none" d="M12 .297c-6.63.0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577.0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93.0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176.0.0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22.0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22.0 1.606-.015 2.896-.015 3.286.0.315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></a></li></ul></nav></div></header><main id=main><article class="container prose"><header class=page-header><h1>CUDA.jl 6.5 and 6.6: Kernel profiling, fused FFTs, and faster sorting</h1><p class=post-meta><time datetime=2026-12-05>December 5, 2026</time> · Tim Besard</p></header><p>CUDA.jl 6.5 and 6.6 make it much easier to find out why a kernel is slow, with
+hardware metrics and source-level sampling. cuFFT can now fuse surrounding
+broadcasts into a transform, and sorting, scans and reductions are rebuilt on
+AcceleratedKernels.jl, which makes them several times faster.</p><h2 id=looking-inside-kernels><span id=looking_inside_kernels></span>Looking inside kernels <a class=heading-anchor href=#looking-inside-kernels aria-label="Link to this section">#</a></h2><p>The existing <code>CUDA.@profile</code> tells you <em>which</em> kernels take time. Two new macros
+tell you <em>why</em>.</p><p><code>CUDA.@metrics</code> reads the GPU&rsquo;s hardware counters while your code runs, and
+shows how close each kernel comes to the peak throughput of the compute units
+and the memory system, like the &ldquo;speed of light&rdquo; section of Nsight Compute:</p><div class=highlight><pre tabindex=0 class=chroma><code class=language-julia-repl data-lang=julia-repl><span class=gp>julia&gt; </span><code class="code-inline language-julia"><span class=n>a</span> <span class=o>=</span> <span class=n>CUDA</span><span class=o>.</span><span class=n>rand</span><span class=p>(</span><span class=kt>Float32</span><span class=p>,</span> <span class=mi>2</span><span class=o>^</span><span class=mi>26</span><span class=p>);</span> <span class=n>b</span> <span class=o>=</span> <span class=n>similar</span><span class=p>(</span><span class=n>a</span><span class=p>);</span></code>
+<span class=go></span>
+<span class=gp>julia&gt; </span><code class="code-inline language-julia"><span class=n>CUDA</span><span class=o>.</span><span class=nd>@metrics</span> <span class=n>b</span> <span class=o>.=</span> <span class=n>sin</span><span class=o>.</span><span class=p>(</span><span class=n>a</span><span class=p>)</span></code>
+<span class=go>Collected hardware metrics for 1 kernel launch on RTX 5080,</span>
+<span class=go>executing each kernel 9 times. Kernels were serialized,</span>
+<span class=go>so these metrics describe each kernel in isolation.</span>
+<span class=go></span>
+<span class=go> Time (%) │  Avg time │ Compute │ Memory │  DRAM │    L2 │ L1/TEX │ Name</span>
+<span class=go>──────────┼───────────┼─────────┼────────┼───────┼───────┼────────┼──────────</span>
+<span class=go>  100.00% │ 606.24 µs │   23.6% │  87.9% │ 87.9% │ 25.2% │  16.5% │ bcast(…)</span></code></pre></div><p>This kernel uses 88% of the DRAM bandwidth and only a quarter of the compute
+throughput. It is limited by memory bandwidth, so a faster <code>sin</code> would not help
+much.</p><p><code>CUDA.@sample</code> periodically records which instruction each warp is executing,
+and why it is stalled. Like <code>Profile.print</code>, it shows the samples as a tree of
+source lines, including the functions that were inlined into the kernel:</p><div class=highlight><pre tabindex=0 class=chroma><code class=language-julia-repl data-lang=julia-repl><span class=gp>julia&gt; </span><code class="code-inline language-julia"><span class=n>prof</span> <span class=o>=</span> <span class=n>CUDA</span><span class=o>.</span><span class=nd>@sample</span> <span class=n>b</span> <span class=o>.=</span> <span class=n>sin</span><span class=o>.</span><span class=p>(</span><span class=n>a</span><span class=p>)</span></code>
+<span class=go>8741 samples, 7009 stalled (80%): memory 93%, execution 4%,</span>
+<span class=go>                                  throttle 2%, issue 2%</span>
+<span class=go></span>
+<span class=go>Samples  Stalled  Self  File:Line  Function  [Stall reasons]</span>
+<span class=go>────────────────────────────────────────────────────────────</span>
+<span class=go>   8167     6696   280  @GPUArrays/src/host/broadcast.jl:62  bcast  [long_scoreboard 91%, …]</span>
+<span class=go>   7834     6481     0  └─ @Base/broadcast.jl:617  getindex  [long_scoreboard 94%, …]</span>
+<span class=go>   7834     6481     0    └─ @Base/broadcast.jl:621  _getindex  [long_scoreboard 94%, …]</span>
+<span class=go>   7501     6323     0      ├─ @Base/broadcast.jl:677  _broadcast_getindex  [long_scoreboard 97%, …]</span>
+<span class=go>   7501     6323     0      │ └─ @Base/broadcast.jl:704  _broadcast_getindex_evalf  [long_scoreboard 97%, …]</span>
+<span class=go>   7247     6222  7247      │   ├─ @CUDACore/src/device/intrinsics/math.jl:30  sin  [long_scoreboard 98%, …]</span>
+<span class=go>...</span></code></pre></div><p>Most samples are attributed to <code>sin</code>, stalled on <code>long_scoreboard</code>, which means
+the warp is waiting for a load from global memory: here, the value of <code>a[i]</code>
+that <code>sin</code> needs. For more details, <code>CUDA.code_sass(prof)</code> and
+<code>CUDA.code_ptx(prof)</code> show the same per instruction.</p><p>In addition, <code>CUDA.@profile</code> now reports how long the GPU was busy and idle, and
+<code>CUDA.Profile.write_trace("trace.json", p)</code> writes a profile <code>p</code> that you can
+open in <a href=https://ui.perfetto.dev>Perfetto</a> to see it on a timeline. <a href="https://ui.perfetto.dev/#!/?url=https%3a%2f%2fjuliagpu.org%2fpr-preview%2fpr-76%2fpost%2f2026-12-05-cuda_6.5_6.6%2fsin-trace.json">Here is a trace</a> of three
+iterations of <code>b .= sin.(a); sum(b)</code>. The GPU is idle between iterations,
+because <code>sum</code> copies its result to the CPU before the next iteration starts. All
+three macros can now also print their results as JSON, which is easier for
+scripts and coding agents to process.</p><p><code>CUDA.@metrics</code> requires CUDA 12.6 Update 2 or later, and <code>CUDA.@sample</code>
+requires CUDA 13 and a GPU with compute capability 7.5 or higher. Both need
+access to the GPU&rsquo;s performance counters, which the driver restricts to
+administrators by default; the <a href=https://cuda.juliagpu.org/stable/development/profiling/>profiling
+documentation</a> explains
+how to lift that restriction.</p><h2 id=fusing-broadcasts-into-ffts><span id=fusing_broadcasts_into_ffts></span>Fusing broadcasts into FFTs <a class=heading-anchor href=#fusing-broadcasts-into-ffts aria-label="Link to this section">#</a></h2><p>To compute a spectrogram, you typically multiply every frame of a signal by a
+window function, compute the FFT, and take the squared magnitude of the result.
+On the GPU, the multiplication and the squared magnitude are separate kernels,
+each reading and writing the whole array. In CUDA.jl 6.6, you can wrap the FFT
+in the <code>@~</code> macro of
+<a href=https://github.com/JuliaArrays/LazyArrays.jl>LazyArrays.jl</a>, and cuFFT then
+applies the window while reading its input, and computes <code>abs2</code> while writing
+its output:</p><div class=highlight><pre tabindex=0 class=chroma><code class=language-julia data-lang=julia><span class=line><span class=cl><span class=k>using</span> <span class=n>CUDA</span><span class=p>,</span> <span class=n>cuFFT</span><span class=p>,</span> <span class=n>LazyArrays</span>
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl><span class=n>x</span> <span class=o>=</span> <span class=n>CUDA</span><span class=o>.</span><span class=n>rand</span><span class=p>(</span><span class=kt>Float32</span><span class=p>,</span> <span class=mi>4096</span><span class=p>,</span> <span class=mi>4096</span><span class=p>)</span>
+</span></span><span class=line><span class=cl><span class=n>w</span> <span class=o>=</span> <span class=n>CUDA</span><span class=o>.</span><span class=n>rand</span><span class=p>(</span><span class=kt>Float32</span><span class=p>,</span> <span class=mi>4096</span><span class=p>)</span>
+</span></span><span class=line><span class=cl><span class=n>p</span> <span class=o>=</span> <span class=n>plan_rfft</span><span class=p>(</span><span class=n>x</span><span class=p>,</span> <span class=mi>1</span><span class=p>)</span>
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl><span class=n>y</span> <span class=o>=</span> <span class=n>abs2</span><span class=o>.</span><span class=p>(</span><span class=n>p</span> <span class=o>*</span> <span class=p>(</span><span class=n>w</span> <span class=o>.*</span> <span class=n>x</span><span class=p>))</span>             <span class=c># three kernels here</span>
+</span></span><span class=line><span class=cl><span class=n>y</span> <span class=o>=</span> <span class=n>abs2</span><span class=o>.</span><span class=p>(</span><span class=nd>@~</span> <span class=n>p</span> <span class=o>*</span> <span class=p>(</span><span class=n>w</span> <span class=o>.*</span> <span class=n>x</span><span class=p>))</span>          <span class=c># one kernel</span>
+</span></span></code></pre></div><p>The result is the same, up to rounding, and the fused version is even faster
+than the FFT on its own. Timings for this and similar expressions, with the same
+<code>x</code>, <code>w</code> and <code>p</code>, on an RTX 5080, in µs (minimum of 200 runs):</p><table><thead><tr><th></th><th>without <code>@~</code></th><th>with <code>@~</code></th><th>speedup</th></tr></thead><tbody><tr><td><code>abs2.(@~ p * (w .* x))</code></td><td>418</td><td>122</td><td>3.4×</td></tr><tr><td><code>acc .+= abs2.(@~ p * (w .* x))</code></td><td>460</td><td>212</td><td>2.2×</td></tr><tr><td><code>y .= (@~ p * (w .* x)) ./ 4096</code></td><td>491</td><td>168</td><td>2.9×</td></tr><tr><td><code>p * x</code></td><td>165</td><td></td><td></td></tr></tbody></table><p>Fusion requires CUDA 13.5, a Blackwell or newer GPU, and an out-of-place
+<code>Float32</code> or <code>Float64</code> transform. Where it isn&rsquo;t possible, the same code runs
+the broadcasts separately, so you can use <code>@~</code> unconditionally. The <a href=https://cuda.juliagpu.org/stable/lib/cufft/>cuFFT
+documentation</a> lists the details.</p><h2 id=faster-sorting-scans-and-reductions><span id=faster_sorting_scans_and_reductions></span>Faster sorting, scans and reductions <a class=heading-anchor href=#faster-sorting-scans-and-reductions aria-label="Link to this section">#</a></h2><p>CUDA.jl 6.5 uses GPUArrays.jl 12, which provides a single implementation of
+sorting, scans, reductions, <code>findall</code> and logical indexing for all GPU
+back-ends, built on
+<a href=https://github.com/JuliaGPU/AcceleratedKernels.jl>AcceleratedKernels.jl</a>. This
+replaces about 2,000 lines of CUDA-specific code, and is a lot faster (RTX 5080,
+10⁷ elements):</p><table><thead><tr><th></th><th>CUDA.jl 6.4 (ms)</th><th>CUDA.jl 6.6 (ms)</th><th>speedup</th></tr></thead><tbody><tr><td><code>sort!</code>, <code>Float32</code></td><td>28.3</td><td>1.50</td><td>19×</td></tr><tr><td><code>sortperm</code>, <code>Float32</code></td><td>64.0</td><td>7.2</td><td>8.9×</td></tr><tr><td><code>findall(>(0.5f0), x)</code></td><td>0.66</td><td>0.17</td><td>4.0×</td></tr><tr><td><code>x[x .> 0.5f0]</code></td><td>0.78</td><td>0.16</td><td>4.8×</td></tr><tr><td><code>cumsum</code></td><td>0.27</td><td>0.14</td><td>1.9×</td></tr><tr><td><code>sum(A; dims=2)</code>, 1000×10000</td><td>0.143</td><td>0.019</td><td>7.7×</td></tr></tbody></table><p>These functions also follow Base more closely: <code>sort!</code> is stable by default,
+empty arrays give the same results and errors as in Base, and reducing with a
+custom operator no longer requires registering a neutral element.</p><h2 id=writing-performance-tests><span id=writing_performance_tests></span>Writing performance tests <a class=heading-anchor href=#writing-performance-tests aria-label="Link to this section">#</a></h2><p><code>CUDA.@time</code> now reports how many kernels were compiled, and how much time that
+took:</p><div class=highlight><pre tabindex=0 class=chroma><code class=language-julia-repl data-lang=julia-repl><span class=gp>julia&gt; </span><code class="code-inline language-julia"><span class=n>x</span> <span class=o>=</span> <span class=n>CUDA</span><span class=o>.</span><span class=n>rand</span><span class=p>(</span><span class=kt>Float32</span><span class=p>,</span> <span class=mi>1024</span><span class=p>);</span></code>
+<span class=go></span>
+<span class=gp>julia&gt; </span><code class="code-inline language-julia"><span class=n>f</span><span class=p>(</span><span class=n>x</span><span class=p>)</span> <span class=o>=</span> <span class=n>x</span> <span class=o>.*</span> <span class=mf>2f0</span> <span class=o>.+</span> <span class=mf>1f0</span><span class=p>;</span></code>
+<span class=go></span>
+<span class=gp>julia&gt; </span><code class="code-inline language-julia"><span class=n>CUDA</span><span class=o>.</span><span class=nd>@time</span> <span class=n>f</span><span class=p>(</span><span class=n>x</span><span class=p>);</span></code>
+<span class=go>  0.271745 seconds (1.10 M CPU allocations: 55.365 MiB, 10.20% gc time)</span>
+<span class=go>                   (1 GPU allocation: 4.000 KiB, 0.00% memmgmt time)</span>
+<span class=go>                   (1 kernel compilation, 64.87% compilation time)</span>
+<span class=go></span>
+<span class=gp>julia&gt; </span><code class="code-inline language-julia"><span class=n>CUDA</span><span class=o>.</span><span class=nd>@time</span> <span class=n>f</span><span class=p>(</span><span class=n>x</span><span class=p>);</span></code>
+<span class=go>  0.000059 seconds (13 CPU allocations: 560 bytes)</span>
+<span class=go>                   (1 GPU allocation: 4.000 KiB, 18.80% memmgmt time)</span></code></pre></div><p><code>CUDA.@timed</code> also counts synchronizations, i.e. how often the CPU waited for
+the GPU, and returns both counts so that you can check them in a test suite:</p><div class=highlight><pre tabindex=0 class=chroma><code class=language-julia data-lang=julia><span class=line><span class=cl><span class=k>using</span> <span class=n>CUDA</span><span class=p>,</span> <span class=n>Test</span>
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl><span class=n>step!</span><span class=p>(</span><span class=n>x</span><span class=p>)</span> <span class=o>=</span> <span class=p>(</span><span class=n>x</span> <span class=o>.+=</span> <span class=mf>1f0</span><span class=p>;</span> <span class=nb>nothing</span><span class=p>)</span>
+</span></span><span class=line><span class=cl><span class=n>loss</span><span class=p>(</span><span class=n>x</span><span class=p>)</span> <span class=o>=</span> <span class=n>sum</span><span class=p>(</span><span class=n>abs2</span><span class=p>,</span> <span class=n>x</span><span class=p>)</span>
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl><span class=c># warm-up</span>
+</span></span><span class=line><span class=cl><span class=n>x</span> <span class=o>=</span> <span class=n>CUDA</span><span class=o>.</span><span class=n>rand</span><span class=p>(</span><span class=kt>Float32</span><span class=p>,</span> <span class=mi>1024</span><span class=p>)</span>
+</span></span><span class=line><span class=cl><span class=n>step!</span><span class=p>(</span><span class=n>x</span><span class=p>);</span> <span class=n>loss</span><span class=p>(</span><span class=n>x</span><span class=p>)</span>
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl><span class=n>t</span> <span class=o>=</span> <span class=n>CUDA</span><span class=o>.</span><span class=nd>@timed</span> <span class=n>step!</span><span class=p>(</span><span class=n>x</span><span class=p>)</span>
+</span></span><span class=line><span class=cl><span class=nd>@test</span> <span class=n>t</span><span class=o>.</span><span class=n>gpu_compilestats</span><span class=o>.</span><span class=n>compile_count</span> <span class=o>==</span> <span class=mi>0</span>
+</span></span><span class=line><span class=cl><span class=nd>@test</span> <span class=n>t</span><span class=o>.</span><span class=n>gpu_syncstats</span><span class=o>.</span><span class=n>sync_count</span> <span class=o>==</span> <span class=mi>0</span>
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl><span class=n>t</span> <span class=o>=</span> <span class=n>CUDA</span><span class=o>.</span><span class=nd>@timed</span> <span class=n>loss</span><span class=p>(</span><span class=n>x</span><span class=p>)</span>
+</span></span><span class=line><span class=cl><span class=nd>@test</span> <span class=n>t</span><span class=o>.</span><span class=n>gpu_syncstats</span><span class=o>.</span><span class=n>sync_count</span> <span class=o>&gt;</span> <span class=mi>0</span>
+</span></span></code></pre></div><p>On Julia 1.12 and later, launching a kernel no longer allocates memory on the
+CPU. Before, every launch allocated between 32 bytes and a few kilobytes,
+depending on its arguments, which kept the garbage collector busy in code that
+launches many small kernels:</p><div class=highlight><pre tabindex=0 class=chroma><code class=language-julia-repl data-lang=julia-repl><span class=gp>julia&gt; </span><code class="code-inline language-julia"><span class=n>kernel</span><span class=p>(</span><span class=n>a</span><span class=p>)</span> <span class=o>=</span> <span class=p>(</span><span class=n>a</span><span class=p>[</span><span class=n>threadIdx</span><span class=p>()</span><span class=o>.</span><span class=n>x</span><span class=p>]</span> <span class=o>+=</span> <span class=mf>1f0</span><span class=p>;</span> <span class=nb>nothing</span><span class=p>);</span></code>
+<span class=go></span>
+<span class=gp>julia&gt; </span><code class="code-inline language-julia"><span class=n>launch</span><span class=p>(</span><span class=n>x</span><span class=p>)</span> <span class=o>=</span> <span class=nd>@cuda</span> <span class=n>threads</span><span class=o>=</span><span class=mi>32</span> <span class=n>kernel</span><span class=p>(</span><span class=n>x</span><span class=p>);</span></code>
+<span class=go></span>
+<span class=gp>julia&gt; </span><code class="code-inline language-julia"><span class=n>launch</span><span class=p>(</span><span class=n>x</span><span class=p>);</span>  <span class=c># compile</span></code>
+<span class=go></span>
+<span class=gp>julia&gt; </span><code class="code-inline language-julia"><span class=nd>@allocated</span> <span class=n>launch</span><span class=p>(</span><span class=n>x</span><span class=p>)</span></code>
+<span class=go>0</span></code></pre></div><h2 id=other-changes><span id=other_changes></span>Other changes <a class=heading-anchor href=#other-changes aria-label="Link to this section">#</a></h2><ul><li><strong>CUDA 13.5</strong> is supported, and is the default on systems with a CUDA 13
+driver.</li><li><strong>libNVVM</strong>: kernels can be compiled with NVIDIA&rsquo;s libNVVM instead of LLVM&rsquo;s
+NVPTX back-end, using <code>@cuda codegen=:nvvm</code> (<a href=https://github.com/JuliaGPU/CUDA.jl/pull/3604>experimental, requires CUDA
+13.5</a>).</li><li><strong>Faster SVD</strong>: <code>svd</code> and <code>svdvals</code> of a matrix now use QR iteration by
+default, which was 13-45× faster for the <code>ComplexF64</code> matrices we tested and
+gives singular vectors that are closer to orthonormal
+(<a href=https://github.com/JuliaGPU/CUDA.jl/pull/3571>#3571</a>). Use
+<code>alg=JacobiAlgorithm()</code> for the old behavior.</li><li><strong>Vector loads</strong>: kernels load and store elements like <code>ComplexF32</code> or
+<code>SVector{4,Float32}</code> with a single instruction, making broadcasts over them up
+to 1.5× faster (<a href=https://github.com/JuliaGPU/CUDA.jl/pull/3454>#3454</a>).</li><li><strong>cuDNN autotuning</strong>: <code>cuDNN.autotune!(true)</code> selects convolution algorithms
+by timing them, like PyTorch&rsquo;s <code>torch.backends.cudnn.benchmark</code>
+(<a href=https://github.com/JuliaGPU/CUDA.jl/pull/3524>#3524</a>).</li><li><strong>Public APIs</strong>: the wrappers of cuBLAS, cuSOLVER, cuSPARSE, cuFFT, cuRAND,
+cuTENSOR, cuTensorNet, cuStateVec, CUPTI and NVML are now documented and
+covered by semantic versioning. Inconsistently named functions were renamed;
+the old names still work, with a deprecation warning.</li><li><strong>GPU-less environments</strong>: <code>CUDA.set_runtime_version!(:none)</code> configures a
+project to use no CUDA toolkit, e.g. on a CI machine without a GPU.</li></ul><p>Some of these changes are technically breaking. For example, since 6.5,
+<code>GC.gc()</code> on its own no longer makes the memory of collected arrays available
+right away, and in 6.6 the new SVD algorithm can return different singular
+vectors. The full list is in
+<a href=https://github.com/JuliaGPU/CUDA.jl/blob/main/NEWS.md><code>NEWS.md</code></a>. If something
+breaks for you, please file an issue.</p><nav class=post-nav aria-label="More posts"><a rel=prev href=/pr-preview/pr-76/post/2026-12-05-metal-1.13/><span>Older</span>Metal.jl 1.11 to 1.13: Zero-copy arrays, Enzyme, and profiling in Xcode</a></nav></article></main><footer class=site-footer><div class=container><ul><li><a href=https://discourse.julialang.org/c/domain/gpu/11>Discourse</a></li><li><a href=https://julialang.slack.com/messages/C689Y34LE/>Slack</a></li><li><a href=https://github.com/JuliaGPU>GitHub</a></li><li><a href=/pr-preview/pr-76/post/index.xml>RSS</a></li></ul><p>Built with <a href=https://gohugo.io/>Hugo</a> from <a href=https://github.com/JuliaGPU/juliagpu.org>github.com/JuliaGPU/juliagpu.org</a>.</p></div></footer></body></html>
