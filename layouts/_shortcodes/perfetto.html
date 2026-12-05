@@ -1,0 +1,13 @@
+{{- /*
+  A link that opens a trace stored next to the page in the Perfetto UI:
+  {{< perfetto "trace.json" >}}link text{{< /perfetto >}}. Perfetto fetches the
+  trace from the site, so the link only works where the site is served over
+  HTTPS with CORS headers, like on GitHub Pages, and not from `hugo server`.
+*/ -}}
+{{- $name := .Get 0 }}
+{{- with .Page.Resources.Get $name -}}
+<a href="https://ui.perfetto.dev/#!/?url={{ .Permalink }}">{{ $.Inner | $.Page.RenderString }}</a>
+{{- else }}
+  {{- errorf "%s: no trace %q next to the page" .Position $name }}
+{{- end -}}
+{{- /**/ -}}
