@@ -1,0 +1,102 @@
+<!doctype html><html lang=en-US><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>oneAPI.jl 2.11: Lower overhead, kernel exceptions, and a built-in profiler · JuliaGPU</title><meta name=description content="oneAPI.jl, the Julia package for programming Intel GPUs, has had many releases since version 1.5, the last one covered on this blog. Launching kernels and uploading small arrays in a loop is now hundreds of times faster, the first operations of a session need much less compilation, errors thrown in kernels are reported, and a profiler works right in the REPL."><link rel=canonical href=https://juliagpu.org/pr-preview/pr-78/post/2026-12-05-oneapi_2.11/><meta name=robots content="noindex"><link rel=icon href=/pr-preview/pr-78/favicon.ico sizes=32x32><link rel=icon href=/pr-preview/pr-78/logo.svg type=image/svg+xml><link rel=alternate type=application/rss+xml href=https://juliagpu.org/pr-preview/pr-78/post/index.xml title="JuliaGPU blog"><link rel=stylesheet href=/pr-preview/pr-78/css/site.min.5506bc9311b314e366ee00218cf294fd5fa0c780dfff1f09a2c6ff8e46e88f11.css integrity="sha256-VQa8kxGzFONm7gAhjPKU/V+gx4Df/x8Josb/jkbojxE="><meta property="og:url" content="https://juliagpu.org/pr-preview/pr-78/post/2026-12-05-oneapi_2.11/"><meta property="og:site_name" content="JuliaGPU"><meta property="og:title" content="oneAPI.jl 2.11: Lower overhead, kernel exceptions, and a built-in profiler"><meta property="og:description" content="oneAPI.jl, the Julia package for programming Intel GPUs, has had many releases since version 1.5, the last one covered on this blog. Launching kernels and uploading small arrays in a loop is now hundreds of times faster, the first operations of a session need much less compilation, errors thrown in kernels are reported, and a profiler works right in the REPL."><meta property="og:locale" content="en_US"><meta property="og:type" content="article"><meta property="article:section" content="post"><meta property="article:published_time" content="2026-12-05T00:00:00+00:00"><meta property="article:modified_time" content="2026-12-05T00:00:00+00:00"><meta property="og:image" content="https://juliagpu.org/pr-preview/pr-78/logo.png"></head><body><a class=skip-link href=#main>Skip to content</a><header class=site-header><div class=container><a class=brand href=/pr-preview/pr-78/><img src=/pr-preview/pr-78/logo.svg alt width=44 height=31>
+<span>JuliaGPU</span></a><nav aria-label=Main><ul><li><a href=/pr-preview/pr-78/backends/>Back-ends</a></li><li><a href=/pr-preview/pr-78/get-started/>Get started</a></li><li><a href=/pr-preview/pr-78/showcases/>Showcases</a></li><li><a href=/pr-preview/pr-78/perf/>Performance</a></li><li><a href=/pr-preview/pr-78/post/ aria-current=page>Blog</a></li><li><a href=https://github.com/JuliaGPU aria-label="JuliaGPU on GitHub"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path fill="currentColor" stroke="none" d="M12 .297c-6.63.0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577.0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93.0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176.0.0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22.0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22.0 1.606-.015 2.896-.015 3.286.0.315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></a></li></ul></nav></div></header><main id=main><article class="container prose"><header class=page-header><h1>oneAPI.jl 2.11: Lower overhead, kernel exceptions, and a built-in profiler</h1><p class=post-meta><time datetime=2026-12-05>December 5, 2026</time> · Tim Besard</p></header><p>oneAPI.jl, the Julia package for programming Intel GPUs, has had many releases
+since version 1.5, the last one covered on this blog. Launching kernels and
+uploading small arrays in a loop is now hundreds of times faster, the first
+operations of a session need much less compilation, errors thrown in kernels are
+reported, and a profiler works right in the REPL.</p><p>If you are upgrading from 1.x: oneAPI.jl now requires Julia 1.10 or later, and
+KernelAbstractions 0.10 if you use that package. Since version 2.0, the optional
+dimension argument of intrinsics like <code>get_global_id</code> counts from 1, so
+<code>get_global_id(0)</code> becomes <code>get_global_id(1)</code>, or just <code>get_global_id()</code>.
+Kernels written for GPUArrays&rsquo; <code>gpu_call</code> interface, which GPUArrays 11 removed,
+need to be ported to KernelAbstractions.jl. The <a href=https://github.com/JuliaGPU/oneAPI.jl/blob/main/NEWS.md>release
+notes</a> list the other
+changes.</p><h2 id=less-overhead><span id=less_overhead></span>Less overhead <a class=heading-anchor href=#less-overhead aria-label="Link to this section">#</a></h2><p>oneAPI.jl 1.5 created and submitted a new command list for every operation, and
+submitting got slower as more work was queued. oneAPI.jl now reuses one command
+list per task and submits kernel launches in batches, allocates small arrays
+from larger blocks, and no longer waits for the GPU when freeing memory. For
+each row below, the operation was run 1000 times on 1024-element <code>Float32</code>
+arrays, followed by one <code>synchronize()</code>; the table shows the total time divided
+by 1000:</p><table><thead><tr><th></th><th style=text-align:right>oneAPI.jl 1.5</th><th style=text-align:right>oneAPI.jl 2.11</th></tr></thead><tbody><tr><td>launch a kernel</td><td style=text-align:right>1093 µs</td><td style=text-align:right>3.0 µs</td></tr><tr><td>broadcast <code>y = x .* 2f0 .+ 1f0</code></td><td style=text-align:right>527 µs</td><td style=text-align:right>5.4 µs</td></tr><tr><td>allocate and free (<code>unsafe_free!</code>) an array</td><td style=text-align:right>33 µs</td><td style=text-align:right>0.42 µs</td></tr><tr><td><code>copyto!</code> from an <code>Array</code></td><td style=text-align:right>1288 µs</td><td style=text-align:right>1.8 µs</td></tr></tbody></table><p>An operation that waits for its result gains less, because it still pays for a
+round trip to the GPU. A broadcast followed by <code>synchronize()</code> took 215 µs with
+oneAPI.jl 1.5 and now takes 93 µs, against 5.4 µs per broadcast when
+synchronizing once after 1000:</p><div class=highlight><pre tabindex=0 class=chroma><code class=language-julia-repl data-lang=julia-repl><span class=gp>julia&gt; </span><code class="code-inline language-julia"><span class=k>using</span> <span class=n>oneAPI</span><span class=p>,</span> <span class=n>BenchmarkTools</span></code>
+<span class=go></span>
+<span class=gp>julia&gt; </span><code class="code-inline language-julia"><span class=n>x</span> <span class=o>=</span> <span class=n>oneArray</span><span class=p>(</span><span class=n>rand</span><span class=p>(</span><span class=kt>Float32</span><span class=p>,</span> <span class=mi>1024</span><span class=p>));</span></code>
+<span class=go></span>
+<span class=gp>julia&gt; </span><code class="code-inline language-julia"><span class=nd>@btime</span> <span class=k>begin</span>
+           <span class=n>y</span> <span class=o>=</span> <span class=o>$</span><span class=n>x</span> <span class=o>.*</span> <span class=mf>2f0</span> <span class=o>.+</span> <span class=mf>1f0</span>
+           <span class=n>synchronize</span><span class=p>()</span>
+       <span class=k>end</span></code>
+<span class=go>  93.099 μs (32 allocations: 1.70 KiB)</span></code></pre></div><p>Since version 2.10, reductions, scans, sorting and <code>findall</code> use the
+implementations in GPUArrays.jl that all of Julia&rsquo;s GPU back-ends share.
+oneAPI.jl 1.5 had no GPU version of <code>findall</code>, <code>cumsum</code> and <code>sort</code>: they fell
+back to indexing element by element from the CPU, which is slow, and an error
+outside the REPL. The table shows times in milliseconds, including
+synchronization, for a <code>Float32</code> vector <code>x</code> of 10⁷ elements and a 1000×10000
+matrix <code>A</code>:</p><table><thead><tr><th></th><th style=text-align:right>oneAPI.jl 1.5</th><th style=text-align:right>oneAPI.jl 2.11</th></tr></thead><tbody><tr><td><code>sum(x)</code></td><td style=text-align:right>1.51</td><td style=text-align:right>0.37</td></tr><tr><td><code>sum(A; dims=1)</code></td><td style=text-align:right>1.04</td><td style=text-align:right>0.34</td></tr><tr><td><code>x[x .> 0.5f0]</code></td><td style=text-align:right>1.81</td><td style=text-align:right>1.31</td></tr><tr><td><code>findall(>(0.5f0), x)</code></td><td style=text-align:right>error</td><td style=text-align:right>1.49</td></tr><tr><td><code>cumsum(x)</code></td><td style=text-align:right>error</td><td style=text-align:right>0.80</td></tr><tr><td><code>sort(x)</code></td><td style=text-align:right>error</td><td style=text-align:right>5.78</td></tr></tbody></table><h2 id=faster-first-use><span id=faster_first_use></span>Faster first use <a class=heading-anchor href=#faster-first-use aria-label="Link to this section">#</a></h2><p>On Julia 1.13, oneAPI.jl&rsquo;s TTFX has dropped below 2 seconds. If a GPU is
+available when oneAPI.jl is precompiled, precompilation now allocates arrays,
+launches kernels and runs common operations, and the compiled code is cached for
+later sessions.</p><table><thead><tr><th></th><th style=text-align:right>1.5, Julia 1.10</th><th style=text-align:right>2.11, Julia 1.10</th><th style=text-align:right>2.11, Julia 1.13</th></tr></thead><tbody><tr><td><code>using oneAPI</code></td><td style=text-align:right>0.67 s</td><td style=text-align:right>1.21 s</td><td style=text-align:right>1.48 s</td></tr><tr><td><code>a = oneArray(rand(Float32, 1024))</code></td><td style=text-align:right>0.75 s</td><td style=text-align:right>0.11 s</td><td style=text-align:right>0.11 s</td></tr><tr><td>then <code>a .* 2f0 .+ 1f0</code></td><td style=text-align:right>9.47 s</td><td style=text-align:right>6.00 s</td><td style=text-align:right>0.21 s</td></tr><tr><td>then <code>sum(a)</code></td><td style=text-align:right>0.82 s</td><td style=text-align:right>1.37 s</td><td style=text-align:right>0.03 s</td></tr><tr><td>then allocate an output and launch a new kernel</td><td style=text-align:right>0.11 s</td><td style=text-align:right>0.35 s</td><td style=text-align:right>0.15 s</td></tr></tbody></table><p>On Julia 1.10 and 1.11, precompilation can&rsquo;t compile kernels, so the gain there
+is small.</p><h2 id=errors-in-kernels><span id=errors_in_kernels></span>Errors in kernels <a class=heading-anchor href=#errors-in-kernels aria-label="Link to this section">#</a></h2><p>Since version 2.10, a kernel that throws an exception, for example on an
+out-of-bounds access, raises a <code>KernelException</code> when you synchronize:</p><div class=highlight><pre tabindex=0 class=chroma><code class=language-julia-repl data-lang=julia-repl><span class=gp>julia&gt; </span><code class="code-inline language-julia"><span class=k>using</span> <span class=n>oneAPI</span></code>
+<span class=go></span>
+<span class=gp>julia&gt; </span><code class="code-inline language-julia"><span class=k>function</span> <span class=n>kernel</span><span class=p>(</span><span class=n>a</span><span class=p>)</span>
+           <span class=n>a</span><span class=p>[</span><span class=n>get_global_id</span><span class=p>()</span> <span class=o>+</span> <span class=mi>1</span><span class=p>]</span> <span class=o>=</span> <span class=mi>1</span>
+           <span class=k>return</span>
+       <span class=k>end</span></code>
+<span class=go>kernel (generic function with 1 method)</span>
+<span class=go></span>
+<span class=gp>julia&gt; </span><code class="code-inline language-julia"><span class=n>a</span> <span class=o>=</span> <span class=kt>oneArray</span><span class=p>{</span><span class=kt>Int</span><span class=p>}(</span><span class=nb>undef</span><span class=p>,</span> <span class=mi>1</span><span class=p>);</span></code>
+<span class=go></span>
+<span class=gp>julia&gt; </span><code class="code-inline language-julia"><span class=nd>@oneapi</span> <span class=n>kernel</span><span class=p>(</span><span class=n>a</span><span class=p>);</span> <span class=n>synchronize</span><span class=p>()</span></code>
+<span class=go>ERROR: KernelException: A BoundsError was thrown by work-item 1×1×1</span>
+<span class=go>       in work-group 1×1×1: Out-of-bounds array access</span>
+<span class=go>For more details, run Julia with `-g2`, or launch the kernel with `debug_level=2`.</span></code></pre></div><h2 id=a-built-in-profiler><span id=a_built-in_profiler></span>A built-in profiler <a class=heading-anchor href=#a-built-in-profiler aria-label="Link to this section">#</a></h2><p><code>oneAPI.@profile</code> shows the calls a piece of code makes to Level Zero, the
+driver API that oneAPI.jl is built on, and the kernels and copies that run on
+the GPU as a result. Kernels that oneMKL launches show up too, like the <code>sgemm</code>
+below. This is the output of the second run, after compilation:</p><div class=highlight><pre tabindex=0 class=chroma><code class=language-julia-repl data-lang=julia-repl><span class=gp>julia&gt; </span><code class="code-inline language-julia"><span class=k>using</span> <span class=n>oneAPI</span></code>
+<span class=go></span>
+<span class=gp>julia&gt; </span><code class="code-inline language-julia"><span class=n>a</span> <span class=o>=</span> <span class=n>oneArray</span><span class=p>(</span><span class=n>rand</span><span class=p>(</span><span class=kt>Float32</span><span class=p>,</span> <span class=mi>2048</span><span class=p>,</span> <span class=mi>2048</span><span class=p>));</span></code>
+<span class=go></span>
+<span class=gp>julia&gt; </span><code class="code-inline language-julia"><span class=n>b</span> <span class=o>=</span> <span class=n>similar</span><span class=p>(</span><span class=n>a</span><span class=p>);</span></code>
+<span class=go></span>
+<span class=gp>julia&gt; </span><code class="code-inline language-julia"><span class=n>oneAPI</span><span class=o>.</span><span class=nd>@profile</span> <span class=k>begin</span>
+           <span class=n>c</span> <span class=o>=</span> <span class=n>a</span> <span class=o>*</span> <span class=n>a</span>
+           <span class=n>b</span> <span class=o>.=</span> <span class=n>c</span> <span class=o>.+</span> <span class=mf>1f0</span>
+       <span class=k>end</span></code>
+<span class=go>Profiled over 8.67 ms.</span>
+<span class=go></span>
+<span class=go>Host-side activity: 49 Level Zero API calls taking 4.66 ms (53.72% of wall-clock)</span>
+<span class=go>...</span>
+<span class=go></span>
+<span class=go>Device-side activity: GPU was busy for 3.98 ms (45.91% of wall-clock)</span>
+<span class=go>┌──────────┬────────────┬───────┬───────────────────────────────┐</span>
+<span class=go>│ Time (%) │ Total time │ Calls │ Name                          |</span>
+<span class=go>├──────────┼────────────┼───────┼───────────────────────────────┤</span>
+<span class=go>│   43.19% │    3.75 ms │     1 │ sgemm_nocopy_nn_32x32_8x4     |</span>
+<span class=go>│    2.72% │  235.94 µs │     1 │ broadcast(...)                |</span>
+<span class=go>└──────────┴────────────┴───────┴───────────────────────────────┘</span></code></pre></div><p>The matrix product takes almost all of the GPU&rsquo;s time. In the host-side table,
+left out here, 4.03 ms of the host time went to six <code>zeCommandQueueSynchronize</code>
+calls, which wait for the GPU. With <code>trace=true</code>, the profiler lists the
+individual events in chronological order instead of these tables. The built-in
+profiler only works on x86_64 Linux. For more detail, run Julia under an
+external profiler such as VTune or unitrace with collection initially paused,
+and wrap the code of interest in <code>oneAPI.@profile external=true</code> to collect only
+that region.</p><h2 id=ffts-and-linear-algebra><span id=ffts_and_linear_algebra></span>FFTs and linear algebra <a class=heading-anchor href=#ffts-and-linear-algebra aria-label="Link to this section">#</a></h2><p>Since version 2.3, oneMKL&rsquo;s FFTs are available through the AbstractFFTs.jl
+interface. For example, a 2D FFT of a 4096×4096 matrix:</p><div class=highlight><pre tabindex=0 class=chroma><code class=language-julia-repl data-lang=julia-repl><span class=gp>julia&gt; </span><code class="code-inline language-julia"><span class=k>using</span> <span class=n>oneAPI</span><span class=p>,</span> <span class=n>AbstractFFTs</span><span class=p>,</span> <span class=n>BenchmarkTools</span></code>
+<span class=go></span>
+<span class=gp>julia&gt; </span><code class="code-inline language-julia"><span class=n>x</span> <span class=o>=</span> <span class=n>oneArray</span><span class=p>(</span><span class=n>rand</span><span class=p>(</span><span class=kt>ComplexF32</span><span class=p>,</span> <span class=mi>4096</span><span class=p>,</span> <span class=mi>4096</span><span class=p>));</span></code>
+<span class=go></span>
+<span class=gp>julia&gt; </span><code class="code-inline language-julia"><span class=n>p</span> <span class=o>=</span> <span class=n>plan_fft</span><span class=p>(</span><span class=n>x</span><span class=p>);</span></code>
+<span class=go></span>
+<span class=gp>julia&gt; </span><code class="code-inline language-julia"><span class=nd>@btime</span> <span class=p>(</span><span class=o>$</span><span class=n>p</span> <span class=o>*</span> <span class=o>$</span><span class=n>x</span><span class=p>;</span> <span class=n>synchronize</span><span class=p>())</span></code>
+<span class=go>  12.349 ms (54 allocations: 2.86 KiB)</span></code></pre></div><p>On this machine&rsquo;s CPU, FFTW computes the same FFT in 24.5 ms with 16 threads and
+a <code>FFTW.MEASURE</code> plan.</p><p>Since version 2.11, dense oneMKL calls such as <code>mul!</code> return without waiting for
+the GPU, so a loop of 500 products of 32×32 <code>Float32</code> matrices now takes 12.5 µs
+per product instead of 72 µs. <code>cholesky</code> and <code>lu</code> also work on dense <code>oneArray</code>s
+now, as does <code>eigen</code> for real symmetric and Hermitian matrices.</p><h2 id=other-changes><span id=other_changes></span>Other changes <a class=heading-anchor href=#other-changes aria-label="Link to this section">#</a></h2><ul><li><code>oneArray</code>s can hold isbits unions such as <code>Union{Int,Nothing}</code>, and, on Julia
+1.12 and later, <code>BFloat16</code> values on GPUs that support them.</li><li>Kernels can use atomic operations on <code>Float32</code> values.</li><li>When the arguments of a kernel together exceed what the device accepts (2048
+bytes on current Intel GPUs), the largest ones are passed through device
+memory.</li><li>Support was added for Julia 1.12, 1.13 and 1.14.</li></ul><p>If something doesn&rsquo;t work for you, please file an issue on
+<a href=https://github.com/JuliaGPU/oneAPI.jl/issues>GitHub</a>.</p><nav class=post-nav aria-label="More posts"><a rel=next href=/pr-preview/pr-78/post/2026-12-05-metal-1.13/><span>Newer</span>Metal.jl 1.11 to 1.13: Zero-copy arrays, Enzyme, and profiling in Xcode</a>
+<a rel=prev href=/pr-preview/pr-78/post/2026-11-16-amdgpu-2.12/><span>Older</span>AMDGPU.jl 2.8–2.12: ROCm as artifacts, a performance dashboard, and a faster core</a></nav></article></main><footer class=site-footer><div class=container><ul><li><a href=https://discourse.julialang.org/c/domain/gpu/11>Discourse</a></li><li><a href=https://julialang.slack.com/messages/C689Y34LE/>Slack</a></li><li><a href=https://github.com/JuliaGPU>GitHub</a></li><li><a href=/pr-preview/pr-78/post/index.xml>RSS</a></li></ul><p>Built with <a href=https://gohugo.io/>Hugo</a> from <a href=https://github.com/JuliaGPU/juliagpu.org>github.com/JuliaGPU/juliagpu.org</a>.</p></div></footer></body></html>
