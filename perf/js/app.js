@@ -649,12 +649,26 @@ const crosshair = {
   },
 };
 
+// The first two components of the version in `v`, e.g. of "1.13.4" or "Linux 6.8.0-124-generic".
+function minorVersion(v) {
+  return /\d+\.\d+/.exec(v)?.[0] ?? v;
+}
+
+// Whether an annotation gets a line in the chart. Patch releases rarely matter and would
+// crowd out the changes that do, so they only show up in the tooltip of their run. So does
+// a change since a much older run, as the runs between did not record when it happened.
+function deservesLine(a) {
+  if (!a.auto || a.rebase) return true;
+  const diff = environmentDiff(ds.runs[a.run - 1].env, ds.runs[a.run].env);
+  return diff.some((d) => a.label === `${d.label} ${d.from} → ${d.to}` && minorVersion(d.from) !== minorVersion(d.to));
+}
+
 // Dashed lines with labels for the annotations within the runs shown, between the run
 // before the change and the first run after it. Labels that would overlap are moved
 // down a row.
 function noteAnnotations(from, to) {
   const out = {};
-  const visible = annots.filter((a) => a.run > from && a.run <= to);
+  const visible = annots.filter((a) => a.run > from && a.run <= to && deservesLine(a));
   const rowEnd = [];
   const span = Math.max(1, to - from);
   const muted = cssVar("--muted");
